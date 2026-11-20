@@ -5,6 +5,7 @@ from modelos.carga import Carga
 from modelos.generador import Generador
 from modelos.linea_transmision import LineaTransmision
 from gestores.sistema_potencia import SistemaPotencia
+from visualizacion.graficos_ieee import exportar_perfil_voltajes
  
 # 1. Crear el sistema y las barras
 sistema = SistemaPotencia()
@@ -93,10 +94,31 @@ try:
 except ValueError as e:
     print("Demanda mayor que la capacidad:", e)
 
-# 8. Métodos que se implementan en el Hito 3
-print("\n--- Pendientes ---")
-try:
-    sistema.construir_ybus()
-except NotImplementedError as e:
-    print("construir_ybus:", e)
+# 8. Pruebas del Hito 3: Matriz Ybus, Flujo Vectorizado y Gráfico IEEE
+print("\n--- Hito 3: Flujo de Red Vectorizado ---")
+
+# Agregamos una tercera barra y dos líneas para tener una red en malla
+b3 = Barra("B3", "Valparaíso")
+sistema.agregar_barra(b3)
+sistema.agregar_linea(LineaTransmision("L2", "Linea 2-3", b2, b3, 0.2))
+sistema.agregar_linea(LineaTransmision("L3", "Linea 1-3", b1, b3, 0.25))
+
+y_bus, orden_barras = sistema.construir_ybus()
+print("Orden de barras:", orden_barras)
+print("Matriz Ybus:\n", y_bus)
+
+# Inyecciones de corriente en p.u. (B1 actúa como barra de referencia)
+inyecciones = {
+    "B1": 0.0 + 0.0j,
+    "B2": -0.5 - 0.2j,
+    "B3": -0.3 - 0.1j,
+}
+
+voltajes = sistema.resolver_flujo(inyecciones, id_barra_ref="B1")
+print("\nPerfil de voltajes resultante:")
+for id_b, v_comp in voltajes.items():
+    print(f"  {id_b}: |V| = {abs(v_comp):.4f} p.u. (fasor: {v_comp:.4f})")
+
+exportar_perfil_voltajes(voltajes, ruta_salida="perfil_voltajes_ieee.pdf")
+print("\nGráfico IEEE exportado en 'perfil_voltajes_ieee.pdf'.")
  

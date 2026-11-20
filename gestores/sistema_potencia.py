@@ -4,6 +4,7 @@ from modelos.barra import Barra
 from modelos.carga import Carga
 from modelos.generador import Generador
 from modelos.linea_transmision import LineaTransmision
+import numpy as np
 
 class SistemaPotencia:
     """Clase gestora que administra la topología y elementos de la red."""
@@ -136,22 +137,118 @@ class SistemaPotencia:
             resultado[generador.id_elemento] = potencia
             restante -= potencia
         return resultado
-
+    
     def construir_ybus(self):
-        """Ensambla la matriz de admitancia nodal (Ybus) de la red.
- 
+        """Ensambla la matriz de admitancia nodal (Ybus) usando NumPy.
+
+        Utiliza operaciones vectorizadas (np.add.at) para evitar ciclos
+        for sobre filas o columnas de la matriz.
+        Returns:
+            tuple[np.ndarray, list[str]]: Matriz compleja Ybus de
+            dimensión (N, N) y lista ordenada con los IDs de las barras.
+
         Raises:
-            NotImplementedError: se implementa en el Hito 3.
+            ValueError: Si no existen barras registradas en el sistema.
         """
-        raise NotImplementedError("Se implementará en el Hito 3.")
- 
-    def resolver_flujo(self, inyecciones):
-        """Resuelve Y · V = I y retorna el voltaje de cada barra.
- 
+        ids_barras = list(self.__barras.keys())
+        n_barras = len(ids_barras)
+        if n_barras == 0:
+            raise ValueError("No hay barras registradas para construir Ybus.")
+
+        y_bus = np.zeros((n_barras, n_barras), dtype=complex)
+        lineas = list(self.__lineas.values())
+        if not lineas:
+            return y_bus, ids_barras
+
+        id_a_idx = {id_b: idx for idx, id_b in enumerate(ids_barras)}
+
+        origenes = np.array(
+            [id_a_idx[lin.barra_origen.id_elemento] for lin in lineas],
+            dtype=int,
+        )
+        destinos = np.array(
+            [id_a_idx[lin.barra_destino.id_elemento] for lin in lineas],
+            dtype=int,
+        )
+        reactancias = np.array(
+            [lin.reactancia for lin in lineas],
+            dtype=float,
+        )
+
+        # Admitancia serie puramente inductiva: y = 1 / (j * X)
+        admitancias = 1.0 / (1j * reactancias)
+
+        # Ensamblaje vectorizado (soporta líneas en paralelo)
+        np.add.at(y_bus, (origenes, origenes), admitancias)
+        np.add.at(y_bus, (destinos, destinos), admitancias)
+        np.add.at(y_bus, (origenes, destinos), -admitancias)
+        np.add.at(y_bus, (destinos, origenes), -admitancias)
+
+        return y_bus, ids_barras
+
+    def resolver_flujo(self, inyecciones, id_barra_ref=None):
+        """Resuelve el sistema lineal Y · V = I mediante numpy.linalg.solve.
+
+        Fija una barra de referencia (slack) para garantizar que la matriz
+        no sea singular y actualiza la magnitud de voltaje en cada barra.
+
         Args:
-            inyecciones: inyección de corriente de cada barra.
- 
+            inyecciones (dict[str, complex] | np.ndarray): Inyecciones de
+                corriente por barra (diccionario {id_barra: I} o vector).
+            id_barra_ref (str | None): ID de la barra de referencia. Si es
+                None, se utiliza la primera barra registrada.
+
+        Returns:
+            dict[str, complex]: Voltaje complejo resultante por barra.
+
         Raises:
-            NotImplementedError: se implementa en el Hito 3.
+            ValueError: Si la barra de referencia no existe o la dimensión
+                del vector de inyecciones no coincide con el número de barras.
         """
-        raise NotImplementedError("Se implementará en el Hito 3.")
+        y_bus, ids_barras = self.construir_ybus()
+        n_barras = len(ids_barras)
+
+        if id_barra_ref is None:
+            id_barra_ref = ids_barras[0]
+        if id_barra_ref not in self.__barras:
+            raise ValueError(
+                f"La barra de referencia {id_barra_ref!r} no está registrada."
+            )
+
+        if isinstance(inyecciones, dict):
+            vec_i = np.array(
+                [inyecciones.get(id_b, 0.0 + 0.0j) for id_b in ids_barras],
+                dtype=complex,
+            )
+        else:
+            vec_i = np.asarray(inyecciones, dtype=complex)
+            if vec_i.shape != (n_barras,):
+                raise ValueError(
+                    f"Se esperaban {n_barras} inyecciones, "
+                    f"se recibieron {vec_i.shape}."
+                )
+
+        # Condición de borde en barra de referencia (evita matriz singular)
+        idx_ref = ids_barras.index(id_barra_ref)
+        y_mod = y_bus.copy()
+        i_mod = vec_i.copy()
+
+        y_mod[idx_ref, :] = 0.0 + 0.0j
+        y_mod[idx_ref, idx_ref] = 1.0 + 0.0j
+        i_mod[idx_ref] = complex(self.__barras[id_barra_ref].voltaje, 0.0)
+
+        voltajes_vec = np.linalg.solve(y_mod, i_mod)
+
+        # Actualizar magnitud de voltaje en cada objeto Barra
+        resultados = {}
+        for id_b, v_comp in zip(ids_barras, voltajes_vec):
+            self.__barras[id_b].voltaje = float(np.abs(v_comp))
+            resultados[id_b] = v_comp
+
+        return resultados
+    
+
+'Si una red solo tiene líneas serie (sin admitancias shunt a tierra), '
+'Y_bus es matemáticamente singular (det(Y_bus) = 0) y np.linalg.solve lanzaría LinAlgError. '
+'Fijar la fila de la barra de referencia (y_mod[idx_ref, idx_ref] = 1.0) modela el nodo slack y '
+'garantiza que el código nunca falle en la ejecución en vivo.'

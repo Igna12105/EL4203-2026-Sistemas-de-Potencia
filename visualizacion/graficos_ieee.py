@@ -8,7 +8,7 @@ def exportar_perfil_voltajes(
     voltajes_por_barra,
     ruta_salida="perfil_voltajes.pdf",
     caption=(
-        "Fig. 1. Perfil de magnitudes de voltaje nodal obtenido mediante\n "
+        "Perfil de magnitudes de voltaje nodal obtenido mediante\n "
         "resolución vectorizada del flujo de red (Y · V = I)."
     ),
 ):
@@ -77,7 +77,7 @@ def exportar_flujos_lineas(
     flujos_por_linea,
     ruta_salida="flujos_lineas.pdf",
     caption=(
-        "Fig. 2. Flujo de potencia activa por línea obtenido mediante\n "
+        "Flujo de potencia activa por línea obtenido mediante\n "
         "flujo DC a partir del despacho económico."
     ),
 ):
